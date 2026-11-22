@@ -12,6 +12,29 @@ config = {}
 config = JSON.parse(File.read(config_path)) if File.exist?(config_path)
 config_modified = []
 
+def get_mask_without_cores core_count
+    threads_per_core = {}
+    File.read("/proc/cpuinfo").strip.split("\n\n").each do |chunk|
+        raise unless chunk =~ /processor\s+:\s+(\d+)/
+        cpu = $1.to_i
+        raise unless chunk =~ /core id\s+:\s+(\d+)/
+        core_id = $1.to_i
+        threads_per_core[core_id] ||= []
+        threads_per_core[core_id] << cpu
+    end
+
+    cores = threads_per_core.values.map { |cpus| cpus.sort }.sort_by { |cpus| cpus[0] }.reverse
+    core_count.times { cores.pop }
+
+    cpu_mask = 0
+    cores.flatten.each do |cpu|
+        cpu_mask |= 1 << cpu
+    end
+
+    raise if cpu_mask == 0
+    "0x" + cpu_mask.to_s(16)
+end
+
 def ask_confirmation(prompt = nil)
     loop do
         if prompt
@@ -180,7 +203,13 @@ end
 `sudo mount -t fusectl fusectl /sys/fs/fuse/connections 2>&1`
 `sudo umount /proc/driver/nvidia/params 2>&1`
 
-exec "/bin/bash"
+cpu_mask = ENV["VIBEBOX_CPU_MASK"]
+ENV.delete "VIBEBOX_CPU_MASK"
+if cpu_mask != nil
+    exec "schedtool -n 20 -B -a " + cpu_mask + " -e /bin/bash"
+else
+    exec "/bin/bash"
+end
 EOS
 
 force_build = false
@@ -218,13 +247,6 @@ if term == "screen"
 end
 
 command = []
-
-unless yolo_mode
-    command += [
-        "schedtool", "-n", "20", "-B", "-a", "0xfffffffe", "-e"
-    ]
-end
-
 command += [
     "docker", "run",
     "--rm",
@@ -242,6 +264,12 @@ command += [
     "-e", "TERM=#{term}",
     "--entrypoint", "/home/ubuntu/.entrypoint.rb"
 ]
+
+unless yolo_mode
+    command += [
+        "-e", "VIBEBOX_CPU_MASK=#{get_mask_without_cores(4)}"
+    ]
+end
 
 seccomp_path = File.join(__dir__, "seccomp.json")
 if yolo_mode
