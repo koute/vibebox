@@ -114,6 +114,7 @@ PACKAGES = %w{
     net-tools
     ninja-build
     npm
+    openssh-client
     pkg-config
     poppler-utils
     protobuf-compiler
